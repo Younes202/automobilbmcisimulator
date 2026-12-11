@@ -6,7 +6,7 @@
   <meta name="description" content="Simulateur de devis d’assurance automobile : flotte, garanties et prime TTC.">
   <title>Simulateur de devis automobile</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%2312304f'/%3E%3Cpath d='M6 20v-4l3-1 3-5h8l3 5 3 1v4h-3a3 3 0 0 1-6 0h-2a3 3 0 0 1-6 0z' fill='%23fff'/%3E%3C/svg%3E">
-  <link rel="stylesheet" href="css/style.css?v=3">
+  <link rel="stylesheet" href="css/style.css?v=4">
 </head>
 <body>
 <div id="app">
@@ -15,7 +15,6 @@
       <h1>Devis automobile</h1>
       <nav role="tablist" aria-label="Sections">
         <button role="tab" id="tab-quote" data-tab="quote" aria-controls="p-quote" aria-selected="true">Devis</button>
-        <button role="tab" id="tab-compare" data-tab="compare" aria-controls="p-compare" aria-selected="false" tabindex="-1">Comparer les Tierces</button>
         <button role="tab" id="tab-params" data-tab="params" aria-controls="p-params" aria-selected="false" tabindex="-1">Tarif et paramètres</button>
       </nav>
     </div>
@@ -24,9 +23,9 @@
   <main class="wrap">
     <section id="p-quote" role="tabpanel" aria-labelledby="tab-quote" class="quote">
       <div>
-        <div class="card">
-          <h2>Client et contrat</h2>
-          <div class="fields">
+        <div class="card client">
+          <div class="cl"><h2 id="clientTitle">Client et contrat</h2><p id="clientLine"></p><button class="btn link" id="clientBtn" data-act="client" aria-controls="clientForm">Modifier</button></div>
+          <div class="fields" id="clientForm">
             <label class="f w2">Client ou société<input data-q="customer" autocomplete="off"></label>
             <label class="f w2">Téléphone ou e-mail<input data-q="contact" autocomplete="off"></label>
             <label class="f">Référence<input data-q="ref" autocomplete="off"></label>
@@ -44,7 +43,14 @@
             <input type="file" id="file" accept=".csv,text/csv" hidden>
           </div>
         </div>
-        <div id="vehicles"></div>
+        <div class="tools" id="tools" hidden>
+          <input type="search" id="search" placeholder="Marque ou immatriculation" aria-label="Rechercher un véhicule" autocomplete="off">
+          <button class="btn" id="badBtn" data-act="bad" aria-pressed="false"></button>
+        </div>
+        <div class="list">
+          <div class="vhead" id="vhead"></div>
+          <div id="vehicles"></div>
+        </div>
       </div>
 
       <aside class="sum" aria-label="Synthèse de la prime">
@@ -54,7 +60,7 @@
           <p class="muted" id="ttcSub"></p>
           <div class="seg" id="seg" role="img"></div>
           <table class="break" id="break"></table>
-          <p class="note warn" id="invalidNote" hidden></p>
+          <p class="note warn" id="invalidNote" hidden><span id="invalidText"></span> <button class="inl" data-act="showbad">Compléter</button></p>
           <p class="note" id="paramNote" hidden>Paramètres de calcul modifiés.</p>
           <button class="btn pri full" data-act="print">Imprimer ou enregistrer en PDF</button>
           <div class="two">
@@ -63,18 +69,6 @@
           </div>
         </div>
       </aside>
-    </section>
-
-    <section id="p-compare" role="tabpanel" aria-labelledby="tab-compare" hidden>
-      <div class="card">
-        <h2>Quelle formule Tierce choisir ?</h2>
-        <p class="lead">Une franchise plus élevée réduit la prime, mais laisse plus à payer au client en cas de sinistre. Choisissez un véhicule et un montant de dommages pour comparer.</p>
-        <div class="fields cmp">
-          <label class="f w2">Véhicule<select id="cmpVeh"></select></label>
-          <label class="f w2"><span>Montant des dommages : <output id="dmgOut"></output></span><input type="range" id="dmg" min="5000" max="300000" step="5000" value="60000"></label>
-        </div>
-        <div id="cmpOut"></div>
-      </div>
     </section>
 
     <section id="p-params" role="tabpanel" aria-labelledby="tab-params" hidden>
@@ -88,10 +82,12 @@
   </main>
 </div>
 
+<div class="mbar" id="mbar"><span>Prime TTC<b id="mttc"></b></span><button class="btn pri" data-act="sum">Voir le détail</button></div>
+
 <div id="printDoc" aria-hidden="true"></div>
 <div id="toast" role="status"></div>
 
-<script src="js/engine.js?v=3"></script>
-<script src="js/app.js?v=3"></script>
+<script src="js/engine.js?v=4"></script>
+<script src="js/app.js?v=4"></script>
 </body>
 </html>

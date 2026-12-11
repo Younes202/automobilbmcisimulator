@@ -41,7 +41,10 @@
   }
   const save = () => { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (_) { /* navigation privée */ } };
 
-  let S = load(), openId = S.vehicles.length === 1 ? S.vehicles[0].id : null, fleet, cmpId = null;
+  let S = load(), openId = S.vehicles.length === 1 ? S.vehicles[0].id : null, fleet;
+  let claim = 60000; // montant de sinistre utilisé pour comparer les Tierces
+  const view = { q: '', key: '', dir: 1, bad: false };
+  let order = [];
   const veh = (id) => S.vehicles.find((v) => v.id === Number(id));
   const title = (v, i) => v.name || `Véhicule ${i + 1}`;
 
@@ -56,13 +59,60 @@
     return `<label class="opt ${off ? 'off' : ''}" data-f="${k}"><input type="checkbox" data-g="${k}" ${v.g[k] ? 'checked' : ''} ${off && !v.g[k] ? 'disabled' : ''}><span>${label}<small>${sub}</small><span class="msg"></span></span></label>`;
   }
 
-  function damageField(v) {
-    const age = E.ageAt(v.mec, S.q.effect), old = age !== null && age >= E.MAX_AGE;
-    const dmg = [['', 'Aucune']]
-      .concat(E.TIERCE.map((f) => ['T' + f.id, `Tierce ${f.id} – ${pct(f.rate * 100)} – franchise ${Math.round(f.dedRate * 100)} %`, old && v.damage !== 'T' + f.id]))
-      .concat([['DTA', `Collision déplafonnée – ${pct(E.DTA.rate * 100)}`]])
-      .concat(E.COLLISION.map((f) => ['C' + f.id, `Collision ${f.id} – plafond ${nf0.format(f.limit)} DH – ${money(f.prime)}`]));
-    return field('damage', 'Dommages au véhicule', select(v, 'damage', dmg) + (old ? `<small>Tierce indisponible : véhicule de ${years(age)}.</small>` : ''));
+  const TYPES = [['', 'Aucune', 'RC et garanties seules'], ['T', 'Tierce', 'Tous dommages, même responsable'], ['DTA', 'Collision déplafonnée', 'Jusqu’à la valeur vénale'], ['C', 'Collision plafonnée', 'De 10 000 à 50 000 DH']];
+  const typeOf = (d) => (d === 'DTA' ? 'DTA' : d ? d[0] : '');
+  const coverName = (d) => (d === 'DTA' ? 'Collision déplafonnée' : d[0] === 'T' ? `Tierce ${d[1]}` : d[0] === 'C' ? `Collision ${d[1]}` : 'Aucune');
+  const isOld = (v) => { const a = E.ageAt(v.mec, S.q.effect); return a !== null && a >= E.MAX_AGE; };
+
+  /** Coût annuel TTC de la couverture seule. null si le véhicule est incomplet. */
+  function coverCost(v, damage) {
+    const price = (d) => E.computeVehicle(Object.assign({}, v, { damage: d, g: {} }), S.q.effect, S.params);
+    const a = price(''), b = price(damage);
+    return a.ok && b.ok ? E.round2(b.ttc - a.ttc) : null;
+  }
+
+  function cover(v) {
+    const type = typeOf(v.damage), old = isOld(v);
+    const cards = TYPES.map(([k, name, sub]) => {
+      const off = k === 'T' && old;
+      return `<label class="ctype ${off ? 'off' : ''}"><input type="radio" name="ctype" data-type="${k}" ${k === type ? 'checked' : ''} ${off && type !== 'T' ? 'disabled' : ''}><span><b>${name}</b><small>${off ? 'Véhicules de moins de 7 ans' : sub}</small><em data-from="${k}"></em></span></label>`;
+    }).join('');
+    const radio = (code) => `<input type="radio" name="formula" data-k="damage" value="${code}" ${v.damage === code ? 'checked' : ''} ${old && type === 'T' ? 'disabled' : ''}>`;
+    let rows = '';
+    if (type === 'T') {
+      rows = `<div class="claim"><label for="claim">Comparer pour des dommages de <output id="claimOut"></output></label><input type="range" id="claim" min="5000" step="5000"></div>
+        <div class="forms t"><div class="fh"><span></span><span>Formule</span><span class="n">Coût par an</span><span>Franchise</span><span class="n">À charge du client</span><span class="n">Seuil de risque</span></div>
+        ${E.TIERCE.map((f) => `<label class="form">${radio('T' + f.id)}<b>Tierce ${f.id}</b><span class="n cost" data-cost="T${f.id}"></span><span class="ded">${E.dedText(f).replace(' des dommages', '')}</span><span class="n" data-l="À charge" data-ded="${f.id}"></span><span class="n" data-l="Seuil" data-be="${f.id}"></span></label>`).join('')}</div>
+        <p class="note">Seuil de risque : la formule revient moins cher que la Tierce 1 tant que la probabilité annuelle d’un tel sinistre reste sous ce pourcentage. Calcul pour un sinistre par an au plus, hors malus.</p>`;
+    } else if (type === 'C') {
+      rows = `<div class="forms c"><div class="fh"><span></span><span>Formule</span><span class="n">Coût par an</span><span class="n">Plafond</span><span>Franchise</span></div>
+        ${E.COLLISION.map((f) => `<label class="form">${radio('C' + f.id)}<b>Collision ${f.id}</b><span class="n cost" data-cost="C${f.id}"></span><span class="n" data-l="Plafond">${nf0.format(f.limit)} DH</span><span class="ded">5 % (min 500 DH)</span></label>`).join('')}</div>`;
+    } else if (type === 'DTA') rows = `<p class="note">Franchise : ${E.dedText(E.DTA)}. Limite : valeur vénale du véhicule.</p>`;
+    return `<section data-f="damage" class="cover"><h3>Dommages au véhicule</h3><div class="ctypes" role="radiogroup" aria-label="Type de couverture">${cards}</div>${rows}<p class="msg"></p></section>`;
+  }
+
+  /** Remplit les montants sans recréer les boutons. */
+  function fillCover(v) {
+    const box = document.querySelector('.cover');
+    if (!box) return;
+    const plus = (n) => (n === null ? '—' : `+ ${money(n)}`);
+    const min = (codes) => { const c = codes.map((x) => coverCost(v, x)).filter((x) => x !== null); return c.length ? Math.min(...c) : null; };
+    const from = { T: min(E.TIERCE.map((f) => 'T' + f.id)), DTA: coverCost(v, 'DTA'), C: min(E.COLLISION.map((f) => 'C' + f.id)) };
+    box.querySelectorAll('[data-from]').forEach((e) => {
+      const k = e.dataset.from, n = from[k];
+      e.textContent = !k ? '' : n == null ? '' : k === 'DTA' ? plus(n) : `dès ${plus(n)}`;
+    });
+    box.querySelectorAll('[data-cost]').forEach((e) => { e.textContent = plus(coverCost(v, e.dataset.cost)); });
+    const range = $('claim');
+    if (!range) return;
+    range.max = Math.max(5000, Math.floor((E.parseAmount(v.vn) || 300000) / 5000) * 5000);
+    range.value = claim;
+    const amount = Number(range.value);
+    $('claimOut').textContent = money(amount);
+    for (const r of E.compareTierce(v, S.q.effect, S.params, amount)) {
+      box.querySelector(`[data-ded="${r.id}"]`).textContent = money(r.ded);
+      box.querySelector(`[data-be="${r.id}"]`).textContent = r.id === 1 ? 'Référence' : !r.ok ? '—' : r.breakEven === null ? 'Même franchise' : r.breakEven >= 1 ? 'Toujours mieux' : pct(r.breakEven * 100, 1);
+    }
   }
 
   // Garanties réservées aux véhicules de moins de 7 ans, hors Tierce.
@@ -73,7 +123,7 @@
   }
 
   function editor(v) {
-    const a = v.usage === 'A', t = v.damage[0] === 'T';
+    const a = v.usage === 'A', t = typeOf(v.damage) === 'T';
     const rc = E.RC_POWER[v.usage]
       ? field('fuel', 'Carburant', select(v, 'fuel', (v.fuel ? [] : [['', 'Choisir…']]).concat([['diesel', 'Diesel'], ['essence', 'Essence']]))) + field('power', 'Puissance fiscale (CV)', input(v, 'power', 'inputmode="numeric"'))
       : field('rcClass', 'Classe', select(v, 'rcClass', [['', 'Choisir…']].concat(E.RC_CLASS[v.usage].map((c) => [c.id, c.label]))), 'w2');
@@ -89,9 +139,9 @@
         ${field('crm', 'CRM', input(v, 'crm', num))}
         ${a ? field('vn', 'Valeur à neuf (DH)', input(v, 'vn', num)) + field('vv', 'Valeur vénale (DH)', input(v, 'vv', num)) + field('glass', 'Valeur des glaces (DH)', input(v, 'glass', num)) : ''}
       </div></section>
+      ${a ? cover(v) : ''}
       <section><h3>Garanties</h3>${a ? `
         <div class="sel2">
-          ${damageField(v)}
           <label class="f" data-f="passengers">Protection des passagers<select data-g="passengers"><option value="">Aucune</option>${E.PASSENGERS.map((f) => `<option value="${f.id}" ${String(v.g.passengers) === String(f.id) ? 'selected' : ''}>Formule ${f.id} – décès ${nf0.format(f.death)} DH – ${f.prime ? money(f.prime) : 'offerte'}</option>`).join('')}</select><span class="msg"></span></label>
         </div>
         <div class="opts">
@@ -125,12 +175,43 @@
   }
 
   // ------------------------------------------------------------ Rendu
+  const SORT = {
+    name: (v, i) => title(v, i).toLowerCase(), usage: (v) => v.usage,
+    age: (v, i) => { const a = fleet.items[i].age; return a === null ? -1 : a; },
+    cover: (v) => coverName(v.damage), price: (v, i) => (fleet.items[i].ok ? fleet.items[i].ttc : -1)
+  };
+  /** L'ordre n'est recalculé qu'à la demande : une ligne ne bouge pas pendant qu'on la modifie. */
+  function reorder() {
+    fleet = E.computeFleet(S.vehicles, S.q.effect, S.params);
+    if (view.bad && !fleet.invalid) view.bad = false;
+    const q = norm(view.q);
+    let list = S.vehicles.map((v, i) => ({ v, i })).filter(({ v, i }) => v.id === openId || ((!view.bad || !fleet.items[i].ok) && (!q || norm(title(v, i) + v.plate).includes(q))));
+    if (view.key) {
+      const k = SORT[view.key];
+      list = list.map((x) => ({ ...x, s: k(x.v, x.i) })).sort((a, b) => view.dir * (typeof a.s === 'string' ? a.s.localeCompare(b.s, 'fr', { numeric: true }) : a.s - b.s) || a.i - b.i);
+    }
+    order = list.map((x) => x.v.id);
+  }
+  const row = (v) => {
+    const o = v.id === openId;
+    return `<article class="veh ${o ? 'open' : ''}" data-id="${v.id}"><button class="vh" data-act="toggle" aria-expanded="${o}"><i class="chev"></i><span class="vn"><b data-t></b><span class="vd" data-d></span></span><span class="col" data-u></span><span class="col n" data-a></span><span class="col" data-c></span><span class="vp" data-p></span></button>${o ? editor(v) : ''}</article>`;
+  };
   function drawVehicles() {
-    $('vehicles').innerHTML = S.vehicles.length ? S.vehicles.map((v) => {
-      const o = v.id === openId;
-      return `<article class="veh ${o ? 'open' : ''}" data-id="${v.id}"><button class="vh" data-act="toggle" aria-expanded="${o}"><i class="chev"></i><span><b data-t></b><span class="vd" data-d></span></span><span class="vp" data-p></span></button>${o ? editor(v) : ''}</article>`;
-    }).join('') : '<p class="empty">Aucun véhicule. Ajoutez-en un ou importez une flotte au format CSV.</p>';
+    const many = S.vehicles.length > 1, head = [['name', 'Véhicule', 'vn'], ['usage', 'Usage', 'col'], ['age', 'Âge', 'col n'], ['cover', 'Dommages', 'col'], ['price', 'Prime TTC', 'n']];
+    $('tools').hidden = S.vehicles.length < 4;
+    $('vhead').hidden = !many || !order.length;
+    $('vhead').innerHTML = '<span></span>' + head.map(([k, l, c]) => `<button class="${c}" data-sort="${k}" aria-label="Trier par ${l.toLowerCase()}">${l}<i>${view.key === k ? (view.dir > 0 ? '↑' : '↓') : ''}</i></button>`).join('');
+    $('vehicles').innerHTML = !S.vehicles.length ? '<p class="empty">Aucun véhicule. Ajoutez-en un ou importez une flotte au format CSV.</p>'
+      : !order.length ? '<p class="empty">Aucun véhicule ne correspond à cette recherche.</p>' : order.map((id) => row(veh(id))).join('');
     update();
+  }
+  const refresh = () => { reorder(); drawVehicles(); };
+  /** Redessine le seul véhicule ouvert, puis rend le focus au même champ. */
+  function redrawOpen(sel) {
+    document.querySelector('.veh.open').outerHTML = row(veh(openId));
+    update();
+    const n = sel && document.querySelector('.vb ' + sel);
+    if (n) n.focus();
   }
 
   /** Met à jour les résultats sans toucher aux champs : la saisie garde le focus. */
@@ -140,7 +221,12 @@
       const r = fleet.items[i], el = document.querySelector(`.veh[data-id="${v.id}"]`);
       if (!el) return;
       el.querySelector('[data-t]').textContent = title(v, i);
-      el.querySelector('[data-d]').textContent = [v.plate, E.USAGES[v.usage].short, r.age !== null && r.age >= 0 ? years(r.age) : '', r.lines.filter((l) => l.amount).map((l) => l.label).join(', ') || 'RC seule'].filter(Boolean).join(' · ');
+      const age = r.age !== null && r.age >= 0 ? years(r.age) : '', dmg = v.usage === 'A' && v.damage ? coverName(v.damage) : '';
+      const others = r.lines.filter((l) => l.amount && !['TIERCE', 'DTA', 'DC'].includes(l.code)).map((l) => l.label.replace('Protection des passagers', 'Passagers')).join(', ');
+      el.querySelector('[data-d]').innerHTML = [esc(v.plate), `<span class="nar">${[E.USAGES[v.usage].short, age, dmg].filter(Boolean).join(' · ')}</span>`, `<span class="wid">${others || (dmg ? '' : 'RC seule')}</span>`].filter((x) => x && !/><\/span>$/.test(x)).join('<i class="sep"> · </i>');
+      el.querySelector('[data-u]').textContent = E.USAGES[v.usage].short;
+      el.querySelector('[data-a]').textContent = age || '—';
+      el.querySelector('[data-c]').textContent = dmg || '—';
       el.querySelector('[data-p]').innerHTML = r.ok ? money(r.ttc) : '<span class="todo">À compléter</span>';
       const d = el.querySelector('[data-detail]');
       if (d) d.innerHTML = detail(r);
@@ -152,7 +238,10 @@
     });
     const t = fleet.totals, n = S.vehicles.length;
     $('count').textContent = n ? `(${n})` : '';
-    $('ttc').textContent = money(t.ttc);
+    $('ttc').textContent = $('mttc').textContent = money(t.ttc);
+    $('badBtn').hidden = !fleet.invalid && !view.bad;
+    $('badBtn').textContent = `À compléter (${fleet.invalid})`;
+    $('badBtn').setAttribute('aria-pressed', view.bad);
     $('ttcSub').textContent = fleet.valid > 1 ? `${fleet.valid} véhicules, ${money(t.ttc / fleet.valid)} en moyenne` : fleet.valid ? '1 véhicule' : 'Aucun véhicule complet';
     const parts = [['rc', 'Responsabilité civile', t.rc], ['ga', 'Garanties', t.ga], ['ev', 'EV CAT', t.ev], ['tax', 'Taxes', t.tax], ['fee', 'Frais et assistance', E.round2(t.fee + t.assistance)]];
     const share = (x) => (t.ttc ? pct(x / t.ttc * 100, 1) : '');
@@ -160,29 +249,21 @@
     $('seg').setAttribute('aria-label', parts.map((p) => `${p[1]} ${money(p[2])}`).join(', '));
     $('break').innerHTML = parts.map((p) => `<tr><td><i class="dot" style="background:var(--${p[0]})"></i>${p[1]}</td><td class="n">${nf.format(p[2])}</td></tr>`).join('');
     $('invalidNote').hidden = !fleet.invalid;
-    $('invalidNote').textContent = fleet.invalid > 1 ? `${fleet.invalid} véhicules à compléter ne sont pas comptés dans ce total.` : '1 véhicule à compléter n’est pas compté dans ce total.';
+    $('invalidText').textContent = fleet.invalid > 1 ? `${fleet.invalid} véhicules à compléter ne sont pas comptés dans ce total.` : '1 véhicule à compléter n’est pas compté dans ce total.';
     $('paramNote').hidden = Object.keys(E.DEFAULT_PARAMS).every((k) => S.params[k] === E.DEFAULT_PARAMS[k]);
-    drawCompare();
+    if (veh(openId)) fillCover(veh(openId));
+    drawClient();
     drawPrint();
     save();
   }
 
-  function drawCompare() {
-    const list = S.vehicles.filter((v) => v.usage === 'A');
-    if (!list.some((v) => v.id === cmpId)) cmpId = list[0] ? list[0].id : null;
-    $('cmpVeh').innerHTML = list.map((v) => `<option value="${v.id}" ${v.id === cmpId ? 'selected' : ''}>${esc(title(v, S.vehicles.indexOf(v)))}</option>`).join('');
-    const v = veh(cmpId), out = $('cmpOut');
-    if (!v) { out.innerHTML = '<p class="note">Ajoutez un véhicule de tourisme pour utiliser le comparateur.</p>'; return; }
-    $('dmg').max = Math.max(5000, Math.floor((E.parseAmount(v.vn) || 300000) / 5000) * 5000);
-    const dmg = Number($('dmg').value);
-    $('dmgOut').textContent = money(dmg);
-    const rows = E.compareTierce(v, S.q.effect, S.params, dmg);
-    if (!rows[0].ok) { out.innerHTML = `<p class="note warn">${rows[0].errors.map((e) => esc(e.msg)).join('<br>')}</p>`; return; }
-    const be = (r) => (r.id === 1 ? '—' : r.breakEven === null ? 'Même franchise' : r.breakEven >= 1 ? 'Toujours moins cher' : pct(r.breakEven * 100, 1));
-    out.innerHTML = `<div class="scroll"><table><thead><tr><th>Formule</th><th>Franchise</th><th class="n">Prime TTC</th><th class="n">Économie / formule 1</th><th class="n">À charge du client</th><th class="n">Seuil de rentabilité</th></tr></thead><tbody>
-      ${rows.map((r) => `<tr><td>Tierce ${r.id}${v.damage === 'T' + r.id ? ' <span class="muted">(choisie)</span>' : ''}</td><td>${r.dedLabel}</td><td class="n">${money(r.ttc)}</td><td class="n">${r.id === 1 ? '—' : money(r.saving)}</td><td class="n">${money(r.ded)}</td><td class="n">${be(r)}</td></tr>`).join('')}
-      </tbody></table></div>
-      <p class="note">Seuil de rentabilité : la formule revient moins cher que la formule 1 tant que la probabilité annuelle d’un sinistre de ce montant reste sous ce pourcentage. Calcul pour un sinistre par an au plus, hors malus.</p>`;
+  function drawClient() {
+    const q = S.q;
+    $('clientLine').innerHTML = `<b>${esc(q.customer || 'Client non renseigné')}</b><span>${[q.contact, q.ref, `Effet le ${frDate(q.effect)}`].filter(Boolean).map(esc).join(' · ')}</span>`;
+  }
+  function openClient(on) {
+    $('clientForm').hidden = $('clientTitle').hidden = !on; $('clientLine').hidden = on;
+    const b = $('clientBtn'); b.textContent = on ? 'Réduire' : 'Modifier'; b.setAttribute('aria-expanded', on);
   }
 
   const PARAMS = [['taxRC', 'Taxes sur la RC (%)', 100], ['taxGA', 'Taxes garanties et EV CAT (%)', 100], ['evRC', 'EV CAT sur la RC (%)', 100], ['evGA', 'EV CAT sur les garanties (%)', 100], ['fee', 'Frais par véhicule (DH)', 1e5], ['assistance', 'Assistance (DH TTC)', 1e5], ['rcUplift', 'Majoration grille RC (%)', 100]];
@@ -303,7 +384,7 @@
     try {
       const list = fromCSV(decode(await file.arrayBuffer()));
       if (S.vehicles.length && !confirm(`Remplacer les véhicules du devis par ceux du fichier (${list.length}) ?`)) return;
-      S.vehicles = list; openId = null; drawVehicles();
+      S.vehicles = list; openId = null; view.q = $('search').value = ''; view.bad = false; view.key = ''; refresh();
       toast(`Véhicules importés : ${list.length}${fleet.invalid ? `, dont ${fleet.invalid} à compléter` : ''}.`);
     } catch (err) { toast(err.message); }
   }
@@ -313,24 +394,36 @@
   function toast(m) { const t = $('toast'); t.textContent = m; t.classList.add('on'); clearTimeout(timer); timer = setTimeout(() => t.classList.remove('on'), 4500); }
   function drawAll() {
     document.querySelectorAll('[data-q]').forEach((i) => { i.value = S.q[i.dataset.q]; });
-    drawParams(); drawVehicles();
+    drawParams(); openClient(!S.q.customer); refresh();
   }
   const summary = () => [`Devis ${S.q.ref}${S.q.customer ? ' – ' + S.q.customer : ''}`, `Date d’effet : ${frDate(S.q.effect)}`, '',
     ...S.vehicles.map((v, i) => { const r = fleet.items[i]; return `${i + 1}. ${title(v, i)}${v.plate ? ` (${v.plate})` : ''} : ${r.ok ? money(r.ttc) : 'à compléter'}`; }),
     '', `Total TTC : ${money(fleet.totals.ttc)}`].join('\n');
 
   const ACT = {
-    toggle(id) { openId = openId === id ? null : id; drawVehicles(); document.querySelector(`.veh[data-id="${id}"] .vh`).focus(); },
-    add() { const v = blank(); S.vehicles.push(v); openId = v.id; drawVehicles(); document.querySelector('.vb [data-k=name]').focus(); },
-    dup(id) { const i = S.vehicles.findIndex((v) => v.id === id), c = clean(S.vehicles[i]); c.plate = ''; S.vehicles.splice(i + 1, 0, c); openId = c.id; drawVehicles(); toast('Véhicule dupliqué. Saisissez sa nouvelle immatriculation.'); },
-    del(id) { if (!confirm('Supprimer ce véhicule ?')) return; S.vehicles = S.vehicles.filter((v) => v.id !== id); openId = null; drawVehicles(); },
-    reset() { if (!confirm('Commencer un nouveau devis ? Le devis actuel sera effacé.')) return; const p = S.params; S = fresh(); S.params = p; openId = S.vehicles[0].id; drawAll(); },
-    defaults() { S.params = Object.assign({}, E.DEFAULT_PARAMS); drawAll(); toast('Valeurs par défaut rétablies.'); },
+    toggle(id) { openId = openId === id ? null : id; refresh(); const b = document.querySelector(`.veh[data-id="${id}"] .vh`); if (b) b.focus(); },
+    add() { const v = blank(); S.vehicles.push(v); openId = v.id; refresh(); document.querySelector('.vb [data-k=name]').focus(); },
+    dup(id) { const i = S.vehicles.findIndex((v) => v.id === id), c = clean(S.vehicles[i]); c.plate = ''; S.vehicles.splice(i + 1, 0, c); openId = c.id; refresh(); toast('Véhicule dupliqué. Saisissez sa nouvelle immatriculation.'); },
+    del(id) { if (!confirm('Supprimer ce véhicule ?')) return; S.vehicles = S.vehicles.filter((v) => v.id !== id); openId = null; refresh(); },
+    reset() { if (!confirm('Commencer un nouveau devis ? Le devis actuel sera effacé.')) return; const p = S.params; S = fresh(); S.params = p; openId = S.vehicles[0].id; view.q = $('search').value = ''; view.bad = false; view.key = ''; drawAll(); },
+    defaults() { S.params = Object.assign({}, E.DEFAULT_PARAMS); drawParams(); drawVehicles(); toast('Valeurs par défaut rétablies.'); },
     print() { if (fleet.invalid || !fleet.valid) return toast('Complétez tous les véhicules avant d’imprimer.'); window.print(); },
     copy() { (navigator.clipboard ? navigator.clipboard.writeText(summary()) : Promise.reject()).then(() => toast('Résumé copié.'), () => toast('Copie impossible dans ce navigateur.')); },
+    client() { openClient($('clientForm').hidden); },
+    bad() { view.bad = !view.bad; openId = null; refresh(); },
+    showbad() { const i = fleet.items.findIndex((r) => !r.ok); if (i < 0) return; openId = S.vehicles[i].id; refresh(); document.querySelector('.veh.open').scrollIntoView({ block: 'start' }); document.querySelector('.veh.open .vh').focus({ preventScroll: true }); },
+    sum() { showTab(tabs[0]); document.querySelector('.sum').scrollIntoView({ block: 'start' }); },
     import() { $('file').click(); },
     export() { const a = document.createElement('a'), u = URL.createObjectURL(new Blob([toCSV()], { type: 'text/csv;charset=utf-8' })); a.href = u; a.download = `${(S.q.ref || 'devis').replace(/[^\w-]+/g, '_')}.csv`; a.click(); setTimeout(() => URL.revokeObjectURL(u), 1000); }
   };
+  $('vhead').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-sort]');
+    if (!b) return;
+    const k = b.dataset.sort;
+    if (view.key !== k) { view.key = k; view.dir = k === 'price' || k === 'age' ? -1 : 1; } else view.dir = -view.dir;
+    refresh();
+    $('vhead').querySelector(`[data-sort=${k}]`).focus();
+  });
   document.addEventListener('click', (e) => {
     const b = e.target.closest('[data-act]');
     if (!b) return;
@@ -348,7 +441,9 @@
   document.addEventListener('input', (e) => {
     const t = e.target;
     if (t.dataset.q) { S.q[t.dataset.q] = t.value; update(); return; }
-    if (t.id === 'dmg') { drawCompare(); return; }
+    if (t.id === 'search') { view.q = t.value; refresh(); return; }
+    if (t.id === 'claim') { claim = Number(t.value); fillCover(veh(openId)); return; }
+    if (t.dataset.type != null) return;
     if (t.dataset.p) {
       const n = E.parseAmount(t.value), max = PARAMS.find((p) => p[0] === t.dataset.p)[2], ok = t.value.trim() !== '' && n >= 0 && n <= max, f = t.closest('.f');
       f.classList.toggle('bad', !ok);
@@ -366,29 +461,36 @@
 
   document.addEventListener('change', (e) => {
     const t = e.target, k = t.dataset.k, g = t.dataset.g;
-    if (t.id === 'cmpVeh') { cmpId = Number(t.value); drawCompare(); return; }
     if (t.id === 'file') { if (t.files[0]) importFile(t.files[0]); t.value = ''; return; }
     if (t.dataset.q === 'effect' || t.dataset.p) { drawVehicles(); return; }
     const box = t.closest('.veh');
     if (!box) return;
     const v = veh(box.dataset.id);
+    if (t.dataset.type != null) {
+      const k = t.dataset.type, lost = k === 'T' ? [] : ['inond', 'vaneuf'].filter((x) => v.g[x]);
+      v.damage = k === 'T' || k === 'C' ? k + '1' : k;
+      lost.forEach((x) => { v.g[x] = false; });
+      redrawOpen(`[data-type="${k}"]`);
+      if (lost.length) toast(`Retiré, car une Tierce est nécessaire : ${lost.map((x) => ({ inond: 'Inondations', vaneuf: 'Valeur à neuf' }[x])).join(', ')}.`);
+      return;
+    }
     if (['vn', 'vv', 'glass'].includes(k)) { const n = E.parseAmount(t.value); if (t.value.trim() && n >= 0) { t.value = nf0.format(n); v[k] = t.value; } }
     if (g === 'bdg' && t.checked && !v.glass.trim()) v.glass = nf0.format(E.BDG_MIN);
     // Une date se saisit segment par segment : on ne redessine que les garanties liées à l’âge.
     if (k === 'mec') {
-      const f = box.querySelector('[data-f=damage]');
-      if (f) { f.outerHTML = damageField(v); Object.keys(YOUNG).forEach((y) => { box.querySelector(`[data-f=${y}]`).outerHTML = youngCheck(v, y); }); }
+      const f = box.querySelector('.cover');
+      if (f) { f.outerHTML = cover(v); Object.keys(YOUNG).forEach((y) => { box.querySelector(`[data-f=${y}]`).outerHTML = youngCheck(v, y); }); }
       update(); return;
     }
     // Ces champs changent les options proposées : on redessine, puis on rend le focus.
-    if (['usage', 'damage'].includes(k) || ['bdg', 'inond', 'vaneuf', 'rachat', 'perte'].includes(g)) {
-      const active = document.activeElement, a = active && active.dataset;
-      const sel = a && a.k ? `[data-k="${a.k}"]` : a && a.g ? `[data-g="${a.g}"]` : null;
-      drawVehicles();
-      const n = sel && document.querySelector('.vb ' + sel);
-      if (n) n.focus();
+    if (k === 'usage' || ['bdg', 'inond', 'vaneuf', 'rachat', 'perte'].includes(g)) {
+      const a = document.activeElement && document.activeElement.dataset;
+      redrawOpen(a && a.k ? `[data-k="${a.k}"]` : a && a.g ? `[data-g="${a.g}"]` : null);
     }
   });
+
+  // La barre de prix mobile s'efface quand la synthèse est à l'écran.
+  if (window.IntersectionObserver) new IntersectionObserver((x) => $('mbar').classList.toggle('away', x[0].isIntersecting), { rootMargin: '0px 0px -80px 0px' }).observe(document.querySelector('.sum'));
 
   drawTariff();
   drawAll();
