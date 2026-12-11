@@ -41,6 +41,14 @@ test('Tierce : âge à la date d’effet', () => {
   bad(run({ damage: 'T1', mec: '' }), 'mec');
   bad(run({ mec: '2027-01-01' }), 'mec');
 });
+test('Rachat de vétusté et Perte financière : moins de 7 ans', () => {
+  for (const k of ['rachat', 'perte']) {
+    assert.ok(run({ mec: '2019-12-12' }, { [k]: 1 }).ok);
+    bad(run({ mec: '2019-12-11' }, { [k]: 1 }), k);
+    bad(run({ mec: '' }, { [k]: 1 }), 'mec');
+  }
+  assert.ok(run({ mec: '2015-01-01', damage: 'DTA' }, { vol: 1, bdg: 1, inc: 1, passengers: 2 }).ok);
+});
 test('une saisie invalide ne produit jamais de prime', () => {
   bad(run({ power: '' }), 'power'); bad(run({ vv: 800000 }), 'vv'); bad(run({ vn: -5 }), 'vn'); bad(run({ vn: 'abc' }), 'vn');
   bad(run({ vv: 0 }, { vol: 1 }), 'vv'); bad(run({ glass: 4999 }, { bdg: 1 }), 'glass');

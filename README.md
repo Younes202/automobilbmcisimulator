@@ -20,7 +20,7 @@ Les taux des garanties et la grille RC sont dans `js/engine.js`.
 ## Règles de souscription
 
 - Une seule couverture de dommages : Tierce, collision déplafonnée ou collision plafonnée.
-- Tierce réservée aux véhicules de moins de 7 ans à la date d’effet.
+- Tierce, Rachat de vétusté et Perte financière réservés aux véhicules de moins de 7 ans à la date d’effet.
 - « Inondations » et « Valeur à neuf » exigent une Tierce, dont elles reprennent la franchise.
 - Bris de glaces : valeur déclarée d’au moins 5 000 DH.
 - Utilitaires (C1, C2) : RC seule, l’Annexe 1 ne tarifie pas leurs garanties.

@@ -57,12 +57,19 @@
   }
 
   function damageField(v) {
-    const age = E.ageAt(v.mec, S.q.effect), old = age !== null && age >= E.TIERCE_MAX_AGE;
+    const age = E.ageAt(v.mec, S.q.effect), old = age !== null && age >= E.MAX_AGE;
     const dmg = [['', 'Aucune']]
       .concat(E.TIERCE.map((f) => ['T' + f.id, `Tierce ${f.id} – ${pct(f.rate * 100)} – franchise ${Math.round(f.dedRate * 100)} %`, old && v.damage !== 'T' + f.id]))
       .concat([['DTA', `Collision déplafonnée – ${pct(E.DTA.rate * 100)}`]])
       .concat(E.COLLISION.map((f) => ['C' + f.id, `Collision ${f.id} – plafond ${nf0.format(f.limit)} DH – ${money(f.prime)}`]));
     return field('damage', 'Dommages au véhicule', select(v, 'damage', dmg) + (old ? `<small>Tierce indisponible : véhicule de ${years(age)}.</small>` : ''));
+  }
+
+  // Garanties réservées aux véhicules de moins de 7 ans, hors Tierce.
+  const YOUNG = { rachat: 'Rachat de vétusté', perte: 'Perte financière' };
+  function youngCheck(v, k) {
+    const age = E.ageAt(v.mec, S.q.effect), old = age !== null && age >= E.MAX_AGE;
+    return check(v, k, YOUNG[k], old ? 'Véhicules de moins de 7 ans' : `${pct(E.RATES[k] * 100)} de la valeur à neuf`, old);
   }
 
   function editor(v) {
@@ -93,8 +100,8 @@
           ${check(v, 'bdg', 'Bris de glaces', `${p(R.bdg)} de la valeur des glaces`)}
           ${check(v, 'inond', 'Inondations', t ? `${p(R.inond)} de la valeur à neuf` : 'Avec une formule Tierce', !t)}
           ${check(v, 'vaneuf', 'Valeur à neuf', t ? `${p(R.vaneuf)} de la valeur à neuf` : 'Avec une formule Tierce', !t)}
-          ${check(v, 'rachat', 'Rachat de vétusté', `${p(R.rachat)} de la valeur à neuf`)}
-          ${check(v, 'perte', 'Perte financière', `${p(R.perte)} de la valeur à neuf`)}
+          ${youngCheck(v, 'rachat')}
+          ${youngCheck(v, 'perte')}
           ${assist}
         </div>` : `<div class="opts">${assist}</div>`}</section>
       <section><h3>Détail de la prime</h3><div class="scroll" data-detail></div></section>
@@ -208,8 +215,8 @@
         ...E.COLLISION.map((f) => [`Dommages collision – formule ${f.id}`, '5 % des dommages (min 500 DH)', `Plafond ${nf0.format(f.limit)} DH`, money(f.prime)]),
         ['Inondations', 'Celle de la Tierce', 'Valeur à neuf', p(R.inond)],
         ['Valeur à neuf', 'Celle de la Tierce', 'Valeur à neuf', p(R.vaneuf)],
-        ['Rachat de vétusté', 'Sans', 'Valeur à neuf', p(R.rachat)],
-        ['Perte financière', 'Sans', 'Valeur à neuf', p(R.perte)],
+        ['Rachat de vétusté', 'Sans', 'Valeur à neuf, moins de 7 ans', p(R.rachat)],
+        ['Perte financière', 'Sans', 'Valeur à neuf, moins de 7 ans', p(R.perte)],
         ...E.PASSENGERS.map((f) => [`Protection des passagers – formule ${f.id}`, '—', `Décès ${nf0.format(f.death)}, IPP ${nf0.format(f.disability)}, FM ${nf0.format(f.medical)} DH`, f.prime ? money(f.prime) : 'Offerte'])
       ])}`;
   }
@@ -367,10 +374,14 @@
     const v = veh(box.dataset.id);
     if (['vn', 'vv', 'glass'].includes(k)) { const n = E.parseAmount(t.value); if (t.value.trim() && n >= 0) { t.value = nf0.format(n); v[k] = t.value; } }
     if (g === 'bdg' && t.checked && !v.glass.trim()) v.glass = nf0.format(E.BDG_MIN);
-    // Une date se saisit segment par segment : on ne redessine que la liste des formules.
-    if (k === 'mec') { const f = box.querySelector('[data-f=damage]'); if (f) f.outerHTML = damageField(v); update(); return; }
+    // Une date se saisit segment par segment : on ne redessine que les garanties liées à l’âge.
+    if (k === 'mec') {
+      const f = box.querySelector('[data-f=damage]');
+      if (f) { f.outerHTML = damageField(v); Object.keys(YOUNG).forEach((y) => { box.querySelector(`[data-f=${y}]`).outerHTML = youngCheck(v, y); }); }
+      update(); return;
+    }
     // Ces champs changent les options proposées : on redessine, puis on rend le focus.
-    if (['usage', 'damage'].includes(k) || ['bdg', 'inond', 'vaneuf'].includes(g)) {
+    if (['usage', 'damage'].includes(k) || ['bdg', 'inond', 'vaneuf', 'rachat', 'perte'].includes(g)) {
       const active = document.activeElement, a = active && active.dataset;
       const sel = a && a.k ? `[data-k="${a.k}"]` : a && a.g ? `[data-g="${a.g}"]` : null;
       drawVehicles();

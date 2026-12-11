@@ -44,7 +44,8 @@
     ]
   };
 
-  const TIERCE_MAX_AGE = 7; // « véhicules de moins de 7 ans d'âge »
+  // Tierce, Rachat de vétusté et Perte financière : véhicules de moins de 7 ans.
+  const MAX_AGE = 7;
   const BDG_MIN = 5000;
 
   const TIERCE = [
@@ -188,7 +189,7 @@
       if (damage && !tierce && !coll && damage !== 'DTA') err('damage', 'Formule de dommages inconnue.');
       if (tierce) {
         if (age === null) err('mec', 'Date de mise en circulation requise pour la Tierce.');
-        else if (age >= TIERCE_MAX_AGE) err('damage', `Tierce réservée aux véhicules de moins de 7 ans (âge : ${age} ans).`);
+        else if (age >= MAX_AGE) err('damage', `Tierce réservée aux véhicules de moins de 7 ans (âge : ${age} ans).`);
         if (need(vn, 'vn', 'Valeur à neuf', 'Tierce')) add('TIERCE', `Tierce – formule ${tierce.id}`, vn * tierce.rate, dedText(tierce), 'Valeur à neuf');
       }
       if (damage === 'DTA' && need(vv, 'vv', 'Valeur vénale', 'Dommages collision déplafonnée'))
@@ -201,6 +202,8 @@
       ]) {
         if (!g[k]) continue;
         if (ded === 'tierce' && !tierce) { err(k, `« ${label} » reprend la franchise de la Tierce : choisissez une formule Tierce.`); continue; }
+        if (ded === 'Sans' && age === null) { err('mec', `Date de mise en circulation requise pour « ${label} ».`); continue; }
+        if (ded === 'Sans' && age >= MAX_AGE) { err(k, `« ${label} » : véhicules de moins de 7 ans (âge : ${age} ans).`); continue; }
         if (need(vn, 'vn', 'Valeur à neuf', label)) add(code, label, vn * RATES[k], ded === 'tierce' ? dedText(tierce) : ded, 'Valeur à neuf');
       }
       if (g.passengers) {
@@ -253,7 +256,7 @@
   }
 
   return {
-    USAGES, RC_POWER, RC_CLASS, TIERCE, DTA, COLLISION, PASSENGERS, RATES, BDG_MIN, TIERCE_MAX_AGE, DEFAULT_PARAMS,
+    USAGES, RC_POWER, RC_CLASS, TIERCE, DTA, COLLISION, PASSENGERS, RATES, BDG_MIN, MAX_AGE, DEFAULT_PARAMS,
     round2, parseAmount, parseDate, ageAt, baseRC, deductible, dedText, computeVehicle, computeFleet, compareTierce
   };
 });
